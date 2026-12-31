@@ -6,35 +6,47 @@ const P = {
   menu: 'M4 7h16M4 12h16M4 17h16', play: 'M7 5l11 7-11 7z', check: 'M5 12l5 5 9-10', cross: 'M6 6l12 12M18 6L6 18', mark: 'M7 4h10v16l-5-4-5 4z', full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', focus: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 3v2M12 19v2M3 12h2M19 12h2', lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3', side: 'M4 5h16v14H4zM10 5v14', flame: 'M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 1-3-1-5 1-9z',
 };
 export const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n] || P.check}"/></svg>`;
-export const logo = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 27L13 8l5 8 3-4 9 15z" fill="var(--act)"/><path d="M13 8l5 8-4 11H2z" fill="#000" opacity=".22"/><rect x="11.2" y="3" width="4.4" height="6" rx="1.8" fill="var(--lamp)"/></svg>';
+export const logo = '<svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path d="M6 5h2v2h2v2h2v2h2v3H1v-3h2V9h1V7h2z" fill="var(--act)"/><path d="M8 7h2v2h2v2h2v3H9v-3H8z" fill="#000" opacity=".28"/><path d="M6 1h2v3H6z" fill="var(--lamp)"/></svg>';
 
-/* 14 camps on the way up; the trail ends at the summit. */
-export const CAMPS = [[70, 486], [165, 470], [268, 452], [372, 440], [470, 415], [560, 388], [640, 352], [722, 330], [795, 296], [862, 268], [918, 232], [972, 204], [1022, 168], [1070, 138]];
-const TOP = [1112, 104];
-function curve(pts) { return pts.map((p, i) => { if (!i) return `M${p}`; const a = pts[i - 1], m = (a[0] + p[0]) / 2; return `C${m},${a[1]} ${m},${p[1]} ${p}`; }).join(''); }
-export function avatar([body, lamp, gear], x = 0, y = 0, k = 1) {
-  const c = ['#b79bff', '#ff938c', '#72dfb4', '#8fc7ff'][body % 4], l = ['#ffc963', '#fff1c9', '#ff9d5c'][lamp % 3];
-  const hat = ['<path d="M-8-25a8 8 0 0 1 16 0z" fill="#2b2040"/><path d="M-11-25h22" stroke="#2b2040" stroke-width="3" stroke-linecap="round"/>', '<path d="M-9-24q9-14 18 0z" fill="#e8dcff"/>', '<path d="M-9-20a9 11 0 0 1 18 0" fill="none" stroke="#2b2040" stroke-width="4"/>'][gear % 3];
-  return `<g transform="translate(${x} ${y}) scale(${k})"><circle cx="13" cy="-9" r="17" fill="${l}" opacity=".22"/><path d="M-5 0v-6M4 0v-6" stroke="#2b2040" stroke-width="4" stroke-linecap="round"/><path d="M-8-5q0-13 8-13t8 13z" fill="${c}"/><path d="M-9-15h5v9h-5z" fill="#4a3870"/><circle cy="-22" r="6.5" fill="#f0c9a4"/>${hat}<path d="M6-13l7 1" stroke="${c}" stroke-width="3.5" stroke-linecap="round"/><rect x="10" y="-13" width="6" height="8" rx="2" fill="${l}"/></g>`;
+/* Pixel scene: dusk, one ridge, fourteen lanterns, a flag. Painted small and scaled up. */
+const W = 400, H = 132, BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const SKY = ['#1a1140', '#2a1a5c', '#432a7c', '#6b3f97', '#a4579f', '#e08394', '#f8b58c'];
+const rnd = n => { const v = Math.sin(n * 127.1) * 43758.5453; return v - Math.floor(v); };
+const noise = (x, step, seed) => { const a = Math.floor(x / step), f = x / step - a; return rnd(a + seed) * (1 - f) + rnd(a + 1 + seed) * f; };
+const ridge = X => peak(X - 80);
+const peak = x => Math.round((x < 292 ? 112 - 86 * Math.pow(Math.max(0, x - 96) / 196, 1.25) : 26 + (x - 292) * 1.5) + (noise(x, 9, 7) - .5) * 7 * (Math.abs(x - 292) > 6));
+const STOPS = Array.from({ length: 15 }, (_, n) => Math.round(202 + n * 170 / 14));
+const MAN = ['....hhhh....', '...hhhhhh...', '...hhffff...', '...hfkfkf...', '....ffff....', '..ppbbbb....', '.pppbbbbb.o.', '.pppbbbbbbo.', '.pppbbbb.lll', '..ppbbbb.lll', '....dddd....', '....d..d....', '...kk.kk....'];
+const HATS = [['#3b2a63', '#2b1d4d'], ['#f3e6ff', '#d9c2f5'], ['#ff8f6b', '#d9694a']];
+function man(g, look, ox, oy) {
+  const [body, lamp, gear] = look, c = { b: ['#b79bff', '#ff938c', '#72dfb4', '#8fc7ff'][body % 4], l: ['#ffd166', '#fff1c9', '#ff9d5c'][lamp % 3], h: HATS[gear % 3][0], f: '#f3c9a5', k: '#1a1029', p: '#7a4b3a', o: '#e8dcff', d: '#2f3f73' };
+  MAN.forEach((r, y) => [...r].forEach((q, x) => { if (c[q]) { g.fillStyle = c[q]; g.fillRect(ox + x, oy + y, 1, 1); } }));
 }
-export function scene(progress, look, label) {
-  // progress: 0..14, whole months climbed plus the part done in the current one
-  const pts = [...CAMPS, TOP], at = Math.min(14, progress), i = Math.min(13, Math.floor(at)), f = at - i;
-  const a = pts[i], b = pts[i + 1], here = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
-  const stars = Array.from({ length: 46 }, (_, n) => `<circle cx="${(n * 263) % 1200}" cy="${(n * 97) % 230}" r="${n % 5 ? 1.1 : 1.9}"/>`).join('');
-  const lit = pts.slice(0, i + 1).concat([here]);
-  return `<svg class="scene" viewBox="0 0 1200 540" role="img" aria-label="${label}">
-<g fill="var(--ink)" opacity=".5">${stars}</g><circle cx="905" cy="96" r="44" fill="var(--lamp)" opacity=".92"/><circle cx="888" cy="84" r="40" fill="var(--sky)"/>
-<path d="M0 330Q120 262 240 312T470 270T700 236T900 190Q1000 150 1200 210V540H0z" fill="var(--r4)" opacity=".55"/>
-<path d="M430 540L640 352Q700 330 740 318L880 236 960 196 1040 142 1112 96 1160 126 1200 118V540z" fill="var(--r3)"/><path d="M1112 96L1070 170 1090 230 1040 320 1080 420 1050 540H1200V118L1160 126z" fill="var(--r2)" opacity=".75"/>
-<path d="M0 452Q140 430 260 440T480 402Q600 360 700 372T900 330Q1020 300 1200 340V540H0z" fill="var(--r2)"/>
-<path d="M0 500Q160 474 320 486T640 470Q820 440 940 468T1200 440V540H0z" fill="var(--r1)"/>
-<g fill="var(--sky)" opacity=".85">${[30, 210, 330, 520, 690, 830, 1010, 1150].map((x, n) => `<path d="M${x} 540v-${34 + n % 3 * 12}l-13 0 13-20-9 0 10-18 10 18-9 0 13 20-13 0v${34 + n % 3 * 12}z"/>`).join('')}</g>
-<path d="${curve(pts)}" fill="none" stroke="var(--ink)" stroke-opacity=".38" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round"/>
-<path d="${curve(lit)}" fill="none" stroke="var(--lamp)" stroke-width="4" stroke-linecap="round"/>
-${CAMPS.map(([x, y], n) => { const on = at > n + 0.999; return `<g>${on ? `<circle cx="${x}" cy="${y - 10}" r="15" fill="var(--lamp)" opacity=".25"/>` : ''}<path d="M${x} ${y}v-6" stroke="var(--ink)" stroke-width="2"/><rect x="${x - 5}" y="${y - 17}" width="10" height="12" rx="3.5" fill="${on ? 'var(--lamp)' : 'var(--r1)'}" stroke="var(--ink)" stroke-opacity="${on ? 0 : .6}" stroke-width="1.5"/></g>`; }).join('')}
-<path d="M${TOP}v-44" stroke="var(--ink)" stroke-width="3"/><path d="M1112 62q18-8 34 2-12 6-1 16-16-6-33 2z" fill="${at >= 14 ? 'var(--lamp)' : 'var(--act)'}"/>
-${avatar(look, here[0], here[1] + 2, 1.5)}</svg>`;
+export const scene = label => `<canvas class="scene" data-scene width="${W}" height="${H}" role="img" aria-label="${label}"></canvas>`;
+export const avatar = (px = 60) => `<canvas class="av" data-av width="12" height="13" style="width:${px}px" aria-hidden="true"></canvas>`;
+/* progress: 0..14, whole months climbed plus the part done in the current one */
+export function paint(root, progress, look) {
+  for (const c of root.querySelectorAll('[data-av]')) { const g = c.getContext('2d'); g.clearRect(0, 0, 12, 13); man(g, look, 0, 0); }
+  for (const c of root.querySelectorAll('[data-scene]')) {
+    const g = c.getContext('2d'), dot = (x, y, col, w = 1, h = 1) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = Math.min(5.99, y / 100 * 6), k = Math.floor(v); dot(x, y, SKY[v - k > (BAYER[(y % 4) * 4 + x % 4] + .5) / 16 ? k + 1 : k]); }
+    for (let n = 0; n < 60; n++) dot(Math.floor(rnd(n) * W), Math.floor(rnd(n + 90) * 48), n % 6 ? '#b9a5ec' : '#fff6dc', 1, 1);
+    for (let y = -9; y <= 9; y++) for (let x = -9; x <= 9; x++) if (x * x + y * y < 84 && (x - 4) ** 2 + (y + 3) ** 2 > 62) dot(270 + x, 26 + y, '#ffe9b0');
+    for (const [cx, cy, w] of [[222, 44, 34], [250, 60, 46], [30, 58, 52], [372, 74, 30]]) { dot(cx, cy, '#c878a8', w, 2); dot(cx + 6, cy - 2, '#e59ab0', w - 16, 2); dot(cx - 5, cy + 2, '#8b4d9c', w + 4, 1); }
+    const range = (base, amp, step, seed, col, edge) => { for (let x = 0; x < W; x++) { const y = Math.round(base - noise(x, step, seed) * amp - noise(x, step / 4, seed + 40) * amp * .25); dot(x, y, col, 1, H - y); dot(x, y, edge, 1, 1); } };
+    range(92, 34, 38, 3, '#7a4591', '#b565a0'); range(104, 26, 26, 21, '#54327a', '#8a4d98');
+    for (let x = 170; x < W; x++) { const y = ridge(x), up = ridge(x - 2) >= y; dot(x, y, '#38235f', 1, H - y); for (let d = 0; d < H - y; d++) if (noise(x + d * .7, 7, 60) > .62 && d > 2 && (x + d) % 2) dot(x, y + d, '#2c1a4e'); dot(x, y, up ? '#c79be0' : '#7e58a8', 1, 1); if (y < 48) dot(x, y, '#f7ecff', 1, Math.max(1, Math.round((48 - y) / 3 + noise(x, 3, 9) * 4 - 2))); }
+    const at = Math.min(14, progress), i = Math.min(13, Math.floor(at)), here = Math.round(STOPS[i] + (STOPS[i + 1] - STOPS[i]) * (at - i));
+    for (let x = STOPS[0]; x < STOPS[14]; x++) if (x <= here || x % 3 === 0) dot(x, ridge(x) + 1, x <= here ? '#ffc963' : '#8d6cc0');
+    for (let n = 1; n < 14; n++) { const x = STOPS[n], y = ridge(x), on = at >= n; if (on) { g.globalAlpha = .3; dot(x - 3, y - 7, '#ffc963', 7, 7); g.globalAlpha = 1; } dot(x, y - 3, '#1a1029', 1, 3); dot(x - 1, y - 6, on ? '#ffd166' : '#5b3d8f', 3, 3); }
+    { const x = STOPS[14], y = ridge(x); dot(x, y - 14, '#f3eefb', 1, 14); dot(x + 1, y - 14, at >= 14 ? '#ffc963' : '#ff938c', 8, 3); dot(x + 1, y - 11, at >= 14 ? '#ffc963' : '#ff938c', 5, 2); }
+    range(122, 12, 30, 77, '#24163f', '#3f2768');
+    const tree = (x, b, h, a, e) => { for (let r = 0; r < h; r++) { const w = Math.floor((r % 5 + r / 2.4) / 1.5); dot(x - w, b - h + r, a, w * 2 + 1, 1); if (w) dot(x - w, b - h + r, e, 1, 1); } dot(x, b, '#1a1029', 1, 3); };
+    for (let n = 0; n < 19; n++) { const x = Math.floor(6 + n * 22 + rnd(n + 5) * 10); if (x < 168 || x > 240) tree(x, 126 + n % 3 * 2, 15 + Math.floor(rnd(n) * 14), n % 2 ? '#1d3a4a' : '#1a2f45', '#35707a'); }
+    for (let r = 0; r < 11; r++) { dot(184 - r, 112 + r, '#ff938c', r * 2 + 1, 1); dot(184, 112 + r, '#d9665f', r + 1, 1); if (r > 4) dot(184 - (r - 4) / 2, 112 + r, '#3a1f3f', r - 4, 1); }
+    for (let n = 0; n < 90; n++) { const x = Math.floor(rnd(n + 200) * W); dot(x, 128 + Math.floor(rnd(n + 300) * 4), n % 9 ? '#35707a' : '#ffb0a8'); }
+    man(g, look, here - 6, ridge(here) - 12);
+  }
 }
 export function radar(rows) {
   const n = rows.length, R = 104, p = (i, r) => { const a = -Math.PI / 2 + i * 2 * Math.PI / n; return [190 + Math.cos(a) * r, 142 + Math.sin(a) * r]; };
