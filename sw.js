@@ -1,5 +1,5 @@
 /* Offline use and push notifications for the self-hosted version. */
-const V = 'codequest-1', SHELL = ['./', 'index.html', 'manifest.webmanifest', 'js/ui.js', 'js/engine.js', 'js/store.js', 'js/runner.js', 'js/resources.js', 'js/art.js', 'data/curriculum.json', 'data/diagnostic.json', 'vendor/codemirror.css', 'vendor/codemirror.js', 'vendor/python.js', 'vendor/sql.js', 'vendor/matchbrackets.js', 'vendor/closebrackets.js', 'vendor/comment.js', 'icons/icon-192.png'];
+const V = 'codequest-2', SHELL = ['./', 'index.html', 'manifest.webmanifest', 'js/ui.js', 'js/engine.js', 'js/store.js', 'js/runner.js', 'js/resources.js', 'js/art.js', 'data/curriculum.json', 'data/diagnostic.json', 'vendor/codemirror.css', 'vendor/codemirror.js', 'vendor/python.js', 'vendor/sql.js', 'vendor/matchbrackets.js', 'vendor/closebrackets.js', 'vendor/comment.js', 'icons/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
