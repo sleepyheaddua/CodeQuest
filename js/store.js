@@ -1,7 +1,8 @@
 /* Saves to IndexedDB, keeps daily snapshots, and syncs through whichever private store is available. */
 import { fresh, migrate, merge, dayOf } from './engine.js';
+import * as cloud from './cloud.js';
 export let state = fresh();
-export const info = { storage: 'loading', sync: 'off', kind: null, last: 0, error: '' };
+export const info = { storage: 'loading', sync: 'off', kind: null, last: 0, error: '', login: 'none', user: null };
 const listeners = new Set();
 export const onChange = f => listeners.add(f);
 const tell = () => listeners.forEach(f => f());
@@ -18,7 +19,7 @@ const get = k => tx('readonly', s => s.get(k)), put = (k, v) => tx('readwrite', 
 export async function load() {
   try {
     db = await open();
-    const raw = await get('state');
+    const raw = await get('state'); held = await get('owner') ?? null;
     if (raw) try { state = migrate(raw); } catch {
       await put('damaged-' + Date.now(), raw);
       const snaps = await snapshots(); if (snaps[0]) state = migrate(await get(snaps[0]));
@@ -99,24 +100,53 @@ async function ownServer() {
     async write(s) { const r = await api('state', s, 'PUT'); if (!r.ok) throw new Error(r.status === 401 ? 'key' : 'server ' + r.status); },
   };
 }
+/* Which account this device's progress belongs to. First login: everything done here joins the account.
+   Another account gets its own progress, and the earlier one is kept. Nothing is changed unless the cloud copy was read first. */
+let held = null;
+const copyOf = x => JSON.parse(JSON.stringify(x));
+const adopt = (id, at) => navigator.locks ? navigator.locks.request('cq-owner', () => adoptNow(id, at)) : adoptNow(id, at);
+async function adoptNow(id, at) {
+  if (!db) { if (held && held !== id) state = fresh(); held = id; return; }
+  if (held === id) return;
+  await flush();
+  const owner = await get('owner') ?? null;
+  if (owner === id) { const disk = await get('state'); if (disk) state = held ? migrate(disk) : merge(state, disk); held = id; return; } // another tab did it
+  const cloudCopy = (await at.read())?.data, parked = owner && await get('state:' + id), f = fresh();
+  let next = !owner ? copyOf(state) : parked ? migrate(parked) : { ...f, settings: { ...f.settings, lang: state.settings.lang, theme: state.settings.theme } };
+  if (cloudCopy) { const o = migrate(cloudCopy); if (!owner) o.epoch = next.epoch = Math.max(o.epoch, next.epoch); else if (!parked) next.epoch = o.epoch; next = merge(next, o); }
+  if (at !== remote) throw new Error('changed');
+  await put('before-login', copyOf(state)); if (owner) await put('state:' + owner, copyOf(state));
+  state = next; dirty = false; await put('state', copyOf(state)); await put('owner', id); held = id;
+}
+const onUser = async u => {
+  info.user = u; info.login = 'ready'; remote = u ? cloud.remote() : null; info.kind = remote?.kind || null; info.sync = 'off'; info.error = '';
+  if (u) { while (busy) await pause(50); await sync(); } else tell();
+};
+export const login = () => cloud.login(), logout = async () => { await flush(); clearTimeout(pushTimer); await sync(); await cloud.logout(); };
 export async function connect() {
+  if (!window.claude?.use) {
+    const c = await cloud.config();
+    if (c) { info.login = 'loading'; tell(); try { await cloud.start(c, onUser); } catch (e) { info.login = 'failed'; info.error = String(e.code || e.message || e); tell(); } return; }
+  }
   try { remote = window.claude?.use ? await claudeStore() : await ownServer(); } catch (e) { info.error = String(e.message || e); }
   info.kind = remote?.kind || null;
   if (remote) await sync(); else { info.sync = 'off'; tell(); }
 }
 export async function sync() {
   if (!remote || busy) return;
+  const at = remote;
   busy = true; info.sync = 'busy'; tell();
   try {
-    const last = await remote.read();
+    if (at.kind === 'google') await adopt(info.user.id, at);
+    const last = await at.read(); if (at !== remote) throw new Error('changed');
     if (last?.data) { const before = state.updated; state = merge(state, last.data); if (state.updated !== before) dirty = true; }
     const same = last?.data && JSON.stringify(migrate(last.data)) === JSON.stringify(state);
-    if (!same && (state.updated || last)) await remote.write(state, last);
+    if (!same && (state.updated || last)) await at.write(state, last);
     info.sync = 'ok'; info.last = Date.now(); info.error = '';
     if (dirty && db) { dirty = false; await put('state', JSON.parse(JSON.stringify(state))); }
-  } catch (e) { info.sync = 'error'; info.error = String(e.message || e); }
+  } catch (e) { info.sync = 'error'; info.error = String(e.code || e.message || e); }
   busy = false; tell();
 }
 function pushSoon() { if (!remote) return; clearTimeout(pushTimer); pushTimer = setTimeout(sync, 4000); }
-addEventListener('pagehide', flush);
+addEventListener('pagehide', flush); addEventListener('online', () => sync());
 document.addEventListener('visibilitychange', () => { document.hidden ? flush() : remote && Date.now() - info.last > 60000 && sync(); });
