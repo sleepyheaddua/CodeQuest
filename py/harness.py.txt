@@ -1,0 +1,206 @@
+"""Test harness shared by the browser worker and tools/verify.py."""
+import contextlib, io, json, math, random, sqlite3, traceback, datetime
+
+LIMIT = 20000
+
+
+def raises(exc, fn, *args):
+    try:
+        fn(*args)
+    except exc:
+        return True
+    return False
+
+
+def norm(v):
+    """Turn numpy / pandas values into plain Python so answers compare fairly."""
+    if hasattr(v, "to_dict") and hasattr(v, "columns"):
+        return [norm(r) for r in v.to_dict("records")]
+    if hasattr(v, "tolist"):
+        return norm(v.tolist())
+    if isinstance(v, dict):
+        return {norm(k): norm(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [norm(x) for x in v]
+    if isinstance(v, tuple):
+        return tuple(norm(x) for x in v)
+    return v
+
+
+def same(a, b):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        if math.isnan(a) or math.isnan(b):
+            return math.isnan(a) and math.isnan(b)
+        return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-6)
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+    return type(a) is type(b) and a == b
+
+
+def _error(e):
+    line = None
+    for f in traceback.extract_tb(e.__traceback__):
+        if f.filename == "solution.py":
+            line = f.lineno
+    if isinstance(e, SyntaxError) and e.filename == "solution.py":
+        line = e.lineno
+    return {"type": type(e).__name__, "msg": str(e)[:400], "line": line}
+
+
+def _load(code):
+    ns = {"__name__": "solution"}
+    exec(compile(code, "solution.py", "exec"), ns)
+    return ns
+
+
+def run_free(code):
+    out, err = io.StringIO(), None
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            ns = {"__name__": "__main__"}
+            exec(compile(code, "solution.py", "exec"), ns)
+        except BaseException as e:
+            err = _error(e)
+    return {"out": out.getvalue()[:LIMIT], "error": err}
+
+
+def run_tests(code, pre, tests):
+    out, results = io.StringIO(), []
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            _load(code)
+        except BaseException as e:
+            return {"out": out.getvalue()[:LIMIT], "error": _error(e), "tests": [{"ok": False, "expr": t[0], "hidden": t[2]} for t in tests]}
+        for expr, want, hidden in tests:
+            r = {"expr": expr, "hidden": hidden, "ok": False}
+            try:
+                ns = _load(code)  # fresh state per test
+                ns["raises"] = raises
+                if pre:
+                    exec(compile(pre, "tests", "exec"), ns)
+                goal = eval(want, {})
+                got = norm(eval(compile(expr, "tests", "eval"), ns))
+                r["ok"] = same(got, norm(goal))
+                r["got"], r["want"] = repr(got)[:600], repr(goal)[:600]
+            except BaseException as e:
+                r["error"] = _error(e)
+            results.append(r)
+    return {"out": out.getvalue()[:LIMIT], "error": None, "tests": results}
+
+
+# ---------- SQL ----------
+SCHEMA = """
+CREATE TABLE customers(customer_id INTEGER PRIMARY KEY, name TEXT, city TEXT, segment TEXT);
+CREATE TABLE products(product_id INTEGER PRIMARY KEY, name TEXT, category TEXT, price REAL);
+CREATE TABLE orders(order_id INTEGER PRIMARY KEY, customer_id INTEGER, order_date TEXT, status TEXT, amount REAL);
+CREATE TABLE order_items(order_id INTEGER, product_id INTEGER, qty INTEGER);
+CREATE TABLE dengue(week INTEGER, state TEXT, cases INTEGER);
+"""
+NAMES = "Aina,Badrul,Chong Wei,Devi,Ezzat,Farah,Ganesh,Hui Min,Iskandar,Jaya,Khadijah,Lim Jun,Mei Ling,Nabil,Oviya,Puteri".split(",")
+GOODS = [("Nasi Lemak Pack", "food", 6.5), ("Kopi O Beans", "food", 24.0), ("Sambal Jar", "food", 12.9), ("Nasi Kerabu Kit", "food", 15.0),
+         ("Notebook A5", "stationery", 5.0), ("Gel Pen Set", "stationery", 9.9), ("Exam Pad", "stationery", 4.2),
+         ("USB-C Cable", "tech", 19.9), ("Laptop Stand", "tech", 59.0), ("Mouse", "tech", 35.0)]
+
+
+def make_db(seed=1):
+    r = random.Random(seed)
+    db = sqlite3.connect(":memory:")
+    db.executescript(SCHEMA)
+    names = NAMES[:]
+    r.shuffle(names)
+    cities = ["Shah Alam", "Ipoh", "Johor Bahru", "Kuala Lumpur"]
+    for i, n in enumerate(names, 1):
+        db.execute("INSERT INTO customers VALUES (?,?,?,?)", (i, n, None if i % 7 == 3 else r.choice(cities), r.choice(["student", "family", "business"])))
+    for i, (n, c, p) in enumerate(GOODS, 1):
+        db.execute("INSERT INTO products VALUES (?,?,?,?)", (i, n, c, p))
+    price = {i: p for i, (_, _, p) in enumerate(GOODS, 1)}
+    start = datetime.date(2027, 1, 5)
+    for oid in range(1, 91):
+        cust = min(r.randint(1, 14), r.randint(1, 15))
+        date = start + datetime.timedelta(days=r.randint(0, 170))
+        items = {r.choice([1, 1, 2, 3, 4, 5, 6, 7, 8, 9]): r.randint(1, 4) for _ in range(r.randint(1, 4))}
+        total = round(sum(price[p] * q for p, q in items.items()), 2)
+        if oid % 11 == 0:
+            total = round(total - 5, 2) if total > 10 else total
+        status = r.choice(["paid"] * 6 + ["cancelled", "cancelled", "pending"])
+        db.execute("INSERT INTO orders VALUES (?,?,?,?,?)", (oid, cust, date.isoformat(), status, total))
+        if oid % 23:
+            db.executemany("INSERT INTO order_items VALUES (?,?,?)", [(oid, p, q) for p, q in items.items()])
+    for state, base in (("Johor", 160), ("Perak", 60), ("Pulau Pinang", 70), ("Selangor", 520)):
+        x = base
+        for w in range(1, 13):
+            x = max(5, round(x * r.uniform(0.8, 1.25)))
+            db.execute("INSERT INTO dengue VALUES (?,?,?)", (w, state, x))
+    db.commit()
+    return db
+
+
+def _query(db, q):
+    steps = [0]
+
+    def guard():
+        steps[0] += 1
+        return steps[0] > 4000
+    db.set_progress_handler(guard, 10000)
+    cur = db.execute(q)
+    if cur.description is None:
+        raise ValueError("The query returns no table. Start with SELECT or WITH.")
+    return [d[0] for d in cur.description], [list(x) for x in cur.fetchmany(1000)]
+
+
+def run_sql(q, seed=1):
+    try:
+        cols, rows = _query(make_db(seed), q)
+        return {"cols": cols, "rows": rows, "error": None}
+    except Exception as e:
+        return {"cols": [], "rows": [], "error": {"type": type(e).__name__, "msg": str(e), "line": None}}
+
+
+def check_sql(q, sol):
+    mine, tests = run_sql(q), []
+    for seed, hidden in ((1, False), (2, True), (3, True)):
+        got, want = run_sql(q, seed), run_sql(sol, seed)
+        ok = not got["error"] and same(got["rows"], want["rows"])
+        t = {"ok": ok, "hidden": hidden, "expr": "dataset %d" % seed}
+        if not hidden:
+            t["want"] = {"cols": want["cols"], "rows": want["rows"][:30], "n": len(want["rows"])}
+        if not ok and not got["error"]:
+            g, w = got["rows"], want["rows"]
+            t["why"] = ("cols" if g and w and len(g[0]) != len(w[0]) else "count" if len(g) != len(w)
+                        else "order" if sorted(map(repr, g)) == sorted(map(repr, w)) else "values")
+            t["n"] = [len(g), len(w)]
+        tests.append(t)
+    return {"out": "", "error": mine["error"], "table": mine, "tests": tests}
+
+
+def csv_tables():
+    import csv
+    db, out = make_db(1), {}
+    for t in ("customers", "products", "orders", "order_items", "dengue"):
+        cols, rows = _query(db, "SELECT * FROM " + t)
+        f = io.StringIO()
+        w = csv.writer(f)
+        w.writerow(cols)
+        w.writerows(rows)
+        out[t] = f.getvalue()
+    return out
+
+
+def handle(msg):
+    m = json.loads(msg)
+    k = m["kind"]
+    if k == "run":
+        r = run_free(m["code"])
+    elif k == "test":
+        r = run_tests(m["code"], m.get("pre") or "", m["tests"])
+    elif k == "sql":
+        r = run_sql(m["code"])
+    elif k == "sqltest":
+        r = check_sql(m["code"], m["sol"])
+    else:
+        r = csv_tables()
+    return json.dumps(r, default=str)
